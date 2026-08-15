@@ -22,7 +22,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -34,7 +33,6 @@ public final class IntaveLoader extends JavaPlugin {
   private static final String PREFIX = "[Intave/Loader]";
   private static final String REPOSITORY = "intave/intave";
   private static final String ASSET_NAME = "Intave.jar";
-  private static final String DEFAULT_TAG = "nightly";
   private static final int CONNECT_TIMEOUT_MS = 10_000;
   private static final int READ_TIMEOUT_MS = 60_000;
 
@@ -55,24 +53,24 @@ public final class IntaveLoader extends JavaPlugin {
       throw new IllegalStateException("Intave is already installed. IntaveLoader must be the only Intave jar in your plugins directory.");
     }
 
-    prepareConfigFile();
     prepareCacheFolder();
 
-    String tag = configuredTag();
     ReleaseAsset releaseAsset;
     try {
-      releaseAsset = lookupReleaseAsset(tag);
+      releaseAsset = lookupLatestReleaseAsset();
     } catch (IOException exception) {
-      if (cachedJar().exists() && tag.equalsIgnoreCase(loadState().getString("tag"))) {
-        log("Could not check GitHub for tag " + tag + "; booting cached Intave jar.");
+      String cachedTag = cachedStableReleaseTag();
+      if (cachedJar().exists() && cachedTag != null) {
+        log("Could not check GitHub for the latest stable release; booting cached Intave " + cachedTag + ".");
         boot();
         return;
       }
       throw exception;
     }
 
+    String tag = releaseAsset.releaseTag;
     if (updateNeeded(tag, releaseAsset)) {
-      log("Downloading Intave " + tag + " from " + REPOSITORY + ".");
+      log("Downloading latest stable Intave release " + tag + " from " + REPOSITORY + ".");
       String downloadedHash = download(releaseAsset);
       saveState(tag, releaseAsset, downloadedHash);
     } else {
@@ -81,17 +79,6 @@ public final class IntaveLoader extends JavaPlugin {
     }
 
     boot();
-  }
-
-  private void prepareConfigFile() {
-    if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
-      throw new IllegalStateException("Failed to create loader data folder");
-    }
-    File configFile = new File(getDataFolder(), "config.yml");
-    if (!configFile.exists()) {
-      saveResource("config.yml", false);
-    }
-    reloadConfig();
   }
 
   private boolean prepareCacheFolder() {
@@ -106,10 +93,10 @@ public final class IntaveLoader extends JavaPlugin {
     return false;
   }
 
-  private String configuredTag() {
-    String tag = getConfig().getString("tag", DEFAULT_TAG);
-    if (tag == null || tag.trim().isEmpty()) {
-      throw new IllegalStateException("Please configure a non-empty Intave release tag");
+  private String cachedStableReleaseTag() {
+    String tag = loadState().getString("tag");
+    if (tag == null || tag.trim().isEmpty() || "nightly".equalsIgnoreCase(tag.trim())) {
+      return null;
     }
     return tag.trim();
   }
@@ -131,8 +118,8 @@ public final class IntaveLoader extends JavaPlugin {
     return !tag.equalsIgnoreCase(cachedTag) || !releaseAsset.cacheKey().equals(cachedAsset);
   }
 
-  private ReleaseAsset lookupReleaseAsset(String tag) throws IOException {
-    URL url = new URL("https://api.github.com/repos/" + REPOSITORY + "/releases/tags/" + encodePathSegment(tag));
+  private ReleaseAsset lookupLatestReleaseAsset() throws IOException {
+    URL url = new URL("https://api.github.com/repos/" + REPOSITORY + "/releases/latest");
     HttpURLConnection connection = (HttpURLConnection) url.openConnection();
     connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
     connection.setReadTimeout(CONNECT_TIMEOUT_MS);
@@ -144,17 +131,25 @@ public final class IntaveLoader extends JavaPlugin {
 
     int responseCode = connection.getResponseCode();
     if (responseCode >= 400) {
-      throw new IOException("GitHub returned HTTP " + responseCode + " for release tag " + tag + ": " + readResponse(connection));
+      throw new IOException("GitHub returned HTTP " + responseCode + " for the latest release: " + readResponse(connection));
     }
 
     try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
       JsonObject release = new JsonParser().parse(reader).getAsJsonObject();
+      String tag = stringValue(release, "tag_name");
+      if (tag == null || tag.trim().isEmpty()) {
+        throw new IOException("GitHub's latest release is missing a tag");
+      }
+      if ("nightly".equalsIgnoreCase(tag.trim()) || booleanValue(release, "prerelease")) {
+        throw new IOException("GitHub's latest release resolved to disallowed prerelease " + tag);
+      }
       JsonArray assets = release.getAsJsonArray("assets");
       if (assets != null) {
         for (JsonElement element : assets) {
           JsonObject asset = element.getAsJsonObject();
           if (ASSET_NAME.equals(stringValue(asset, "name"))) {
             return new ReleaseAsset(
+              tag.trim(),
               stringValue(asset, "name"),
               stringValue(asset, "browser_download_url"),
               stringValue(asset, "digest"),
@@ -167,7 +162,7 @@ public final class IntaveLoader extends JavaPlugin {
       }
     }
 
-    throw new IOException("Release tag " + tag + " does not contain an " + ASSET_NAME + " asset");
+    throw new IOException("The latest stable release does not contain an " + ASSET_NAME + " asset");
   }
 
   private String download(ReleaseAsset releaseAsset) throws IOException {
@@ -215,6 +210,7 @@ public final class IntaveLoader extends JavaPlugin {
   private void saveState(String tag, ReleaseAsset releaseAsset, String cachedHash) throws IOException {
     YamlConfiguration state = new YamlConfiguration();
     state.set("repository", REPOSITORY);
+    state.set("release-source", "latest-stable");
     state.set("tag", tag);
     state.set("asset", releaseAsset.name);
     state.set("asset-key", releaseAsset.cacheKey());
@@ -355,13 +351,14 @@ public final class IntaveLoader extends JavaPlugin {
     }
   }
 
-  private String encodePathSegment(String value) throws IOException {
-    return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
-  }
-
   private static String stringValue(JsonObject object, String key) {
     JsonElement value = object.get(key);
     return value == null || value.isJsonNull() ? null : value.getAsString();
+  }
+
+  private static boolean booleanValue(JsonObject object, String key) {
+    JsonElement value = object.get(key);
+    return value != null && !value.isJsonNull() && value.getAsBoolean();
   }
 
   private static long longValue(JsonObject object, String key) {
@@ -378,6 +375,7 @@ public final class IntaveLoader extends JavaPlugin {
   }
 
   private static final class ReleaseAsset {
+    private final String releaseTag;
     private final String name;
     private final String downloadUrl;
     private final String digest;
@@ -385,10 +383,11 @@ public final class IntaveLoader extends JavaPlugin {
     private final long id;
     private final long size;
 
-    private ReleaseAsset(String name, String downloadUrl, String digest, String updatedAt, long id, long size) {
+    private ReleaseAsset(String releaseTag, String name, String downloadUrl, String digest, String updatedAt, long id, long size) {
       if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
         throw new IllegalStateException("Release asset is missing a download URL");
       }
+      this.releaseTag = releaseTag;
       this.name = name;
       this.downloadUrl = downloadUrl;
       this.digest = digest;

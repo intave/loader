@@ -28,12 +28,16 @@ jobs:
       - name: Make wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Build
+      - name: Build IntaveLoader.jar
         run: ./gradlew build
 
+      - name: Verify artifact file
+        run: test -f build/libs/IntaveLoader.jar
+
       - name: Upload IntaveLoader
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: IntaveLoader.jar
           path: build/libs/IntaveLoader.jar
+          archive: false
           if-no-files-found: error
+          retention-days: 30
