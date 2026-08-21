@@ -2,6 +2,7 @@ name: IntaveLoader
 prefix: Intave/Loader
 main: de.jpx3.intave.loader.IntaveLoader
 version: "${version}"
+api-version: "1.13"
 author: Jpx3
 softdepend:
   - ProtocolLib
