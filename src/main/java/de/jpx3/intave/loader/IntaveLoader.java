@@ -32,7 +32,7 @@ import java.util.logging.Level;
 public final class IntaveLoader extends JavaPlugin {
   private static final String PREFIX = "[Intave/Loader]";
   private static final String REPOSITORY = "intave/intave";
-  private static final String ASSET_NAME = "Intave.jar";
+  private static final String ASSET_NAME = "Intave-bundled.jar";
   private static final int CONNECT_TIMEOUT_MS = 10_000;
   private static final int READ_TIMEOUT_MS = 60_000;
 
