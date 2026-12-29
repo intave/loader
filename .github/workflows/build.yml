@@ -8,6 +8,11 @@ on:
       - "[0-9]+.[0-9]+.[0-9]+"
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to rebuild and publish from master. Leave empty for a build only."
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -15,10 +20,15 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -48,7 +58,9 @@ jobs:
           retention-days: 30
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -57,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/download-artifact@v8
@@ -68,4 +81,6 @@ jobs:
       - name: Publish loader release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
         run: bash .github/scripts/release.sh
