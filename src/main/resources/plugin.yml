@@ -3,6 +3,7 @@ prefix: Intave/Loader
 main: de.jpx3.intave.loader.IntaveLoader
 version: "${version}"
 api-version: "1.13"
+folia-supported: true
 author: Jpx3
 softdepend:
   - ViaVersion
