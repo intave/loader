@@ -69,6 +69,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Check out the commit so checkout preserves annotated tags for --notes-from-tag.
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
